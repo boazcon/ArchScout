@@ -1,5 +1,6 @@
 import re
 import logging
+from typing import Optional
 from bs4 import BeautifulSoup
 
 from .models import ScraperConfig
@@ -22,24 +23,28 @@ class HTMLParser:
         Returns:
             A cleaned, raw text body suitable for LLM or keyword processing.
         """
-        text, _ = self.extract_clean_text_and_images(html_content)
+        text, _, _ = self.extract_clean_text_and_images(html_content)
         return text
 
-    def extract_clean_text_and_images(self, html_content: str) -> tuple[str, list[str]]:
+    def extract_clean_text_and_images(self, html_content: str, base_url: Optional[str] = None) -> tuple[str, list[str], list[str]]:
         """
         Parses HTML, extracts diagram image URLs, removes disallowed tags, and normalizes text.
         
         Returns:
-            A tuple of (cleaned_text, list_of_diagram_urls).
+            A tuple of (cleaned_text, list_of_diagram_urls, list_of_discovered_links).
         """
         if not html_content.strip():
             logger.warning("Empty HTML content received for parsing.")
-            return "", []
+            return "", [], []
 
         soup = BeautifulSoup(html_content, "html.parser")
 
-        # Step 1: Extract content image URLs before decomposing disallowed tags
+        # Step 1: Extract content image URLs and links before decomposing disallowed tags
         extracted_images = self._extract_content_images(soup)
+
+        extracted_links = []
+        if base_url:
+            extracted_links = self._extract_links(soup, base_url)
 
         # Step 2: Decompose (remove entirely) all unwanted elements from the parse tree
         removed_count = 0
@@ -77,10 +82,10 @@ class HTMLParser:
             for idx, img_url in enumerate(extracted_images):
                 cleaned_text += f"[Diagram {idx+1}]: {img_url}\n"
 
-        logger.info("Raw HTML length: %d chars -> Cleaned Text length: %d chars (Extracted %d diagrams)", 
-                    len(html_content), len(cleaned_text), len(extracted_images))
+        logger.info("Raw HTML length: %d chars -> Cleaned Text length: %d chars (Extracted %d diagrams, %d links)", 
+                    len(html_content), len(cleaned_text), len(extracted_images), len(extracted_links))
         
-        return cleaned_text, extracted_images
+        return cleaned_text, extracted_images, extracted_links
 
     def _extract_content_images(self, soup: BeautifulSoup) -> list[str]:
         """Extracts and cleans content-related (e.g. diagrams) image URLs from the HTML soup."""
@@ -169,3 +174,25 @@ class HTMLParser:
             pass
 
         return True
+
+    def _extract_links(self, soup: BeautifulSoup, base_url: str) -> list[str]:
+        """Extracts and resolves absolute internal/external links from the HTML tree."""
+        from urllib.parse import urljoin, urlparse
+        links = []
+        for a in soup.find_all("a", href=True):
+            href = a["href"].strip()
+            if not href or href.startswith(("#", "javascript:", "mailto:", "tel:")):
+                continue
+            try:
+                # Resolve relative URL
+                absolute_url = urljoin(base_url, href)
+                # Remove fragment
+                parsed = urlparse(absolute_url)
+                # Only keep HTTP/HTTPS links
+                if parsed.scheme in ("http", "https"):
+                    cleaned_url = parsed._replace(fragment="").geturl()
+                    if cleaned_url not in links:
+                        links.append(cleaned_url)
+            except Exception:
+                pass
+        return links

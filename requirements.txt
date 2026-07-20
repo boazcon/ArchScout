@@ -7,3 +7,6 @@ cloudscraper>=1.2.71
 google-genai>=0.1.1
 openai>=1.10.0
 motor>=3.3.0
+python-dotenv>=1.0.0
+fastapi>=0.100.0
+uvicorn>=0.20.0

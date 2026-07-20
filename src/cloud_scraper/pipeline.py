@@ -41,7 +41,8 @@ class CloudArchitecturePipeline:
         self,
         url: str,
         llm_config: Optional[LLMConfig] = None,
-        mongo_config: Optional[MongoConfig] = None
+        mongo_config: Optional[MongoConfig] = None,
+        extract_links: bool = False
     ) -> PipelineResult:
         """
         Runs the full scraper and parser pipeline sequentially for a URL.
@@ -72,8 +73,9 @@ class CloudArchitecturePipeline:
         
         raw_html_len = len(raw_html)
 
-        # Step 2: Aggressive Cleaning & Diagram/Image Extraction
-        cleaned_text, extracted_images = self.parser.extract_clean_text_and_images(raw_html)
+        # Step 2: Aggressive Cleaning & Diagram/Image/Link Extraction
+        base_url = url if extract_links else None
+        cleaned_text, extracted_images, discovered_links = self.parser.extract_clean_text_and_images(raw_html, base_url)
         cleaned_text_len = len(cleaned_text)
 
         # Compute scraping efficiency metrics
@@ -99,6 +101,7 @@ class CloudArchitecturePipeline:
                 filter_details=filter_details,
                 cleaned_text=None,
                 extracted_images=extracted_images,
+                discovered_links=discovered_links,
                 architecture_details=None,
                 is_saved_to_db=None
             )
@@ -120,7 +123,7 @@ class CloudArchitecturePipeline:
             logger.info("Executing MongoDB storage stage for: %s", url)
             try:
                 storage = MongoStorage(mongo_config)
-                is_saved_to_db = await storage.save_if_unique(architecture_details)
+                is_saved_to_db = await storage.save_if_unique(architecture_details, url)
             except Exception as e:
                 logger.error("MongoDB storage failed for URL %s: %s", url, e)
 
@@ -135,6 +138,7 @@ class CloudArchitecturePipeline:
             filter_details=filter_details,
             cleaned_text=cleaned_text,
             extracted_images=extracted_images,
+            discovered_links=discovered_links,
             architecture_details=architecture_details,
             is_saved_to_db=is_saved_to_db
         )

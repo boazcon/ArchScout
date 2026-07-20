@@ -18,6 +18,7 @@ from .filter import HeuristicFilter
 from .processor import ArchitectureExtractor
 from .storage import MongoStorage
 from .pipeline import CloudArchitecturePipeline
+from .site_crawler import SiteCrawler
 
 __all__ = [
     "ScraperConfig",
@@ -27,6 +28,7 @@ __all__ = [
     "HeuristicFilter",
     "FilterResult",
     "CloudArchitecturePipeline",
+    "SiteCrawler",
     "PipelineResult",
     "ScrapingMetrics",
     "TopologyNode",

@@ -167,6 +167,10 @@ class PipelineResult(BaseModel):
         default=None,
         description="Whether the structured JSON document was successfully saved to MongoDB (True) or skipped as a duplicate (False)."
     )
+    discovered_links: List[str] = Field(
+        default_factory=list,
+        description="List of absolute URLs discovered on the page."
+    )
 
 class TopologyNode(BaseModel):
     """Represents a service node in the architecture diagram."""
@@ -212,7 +216,7 @@ class LLMConfig(BaseModel):
     """Configuration settings for LLM structured extraction."""
     provider: LLMProvider = Field(default=LLMProvider.GEMINI, description="The LLM API provider.")
     api_key: Optional[str] = Field(default=None, description="API Key. If not set, reads from GEMINI_API_KEY or OPENAI_API_KEY environment variables.")
-    model_name: str = Field(default="gemini-2.5-flash", description="Model identifier to call, e.g., 'gemini-2.5-flash' or 'gpt-4o-mini'.")
+    model_name: str = Field(default="gemini-3.5-flash", description="Model identifier to call, e.g., 'gemini-3.5-flash' or 'gpt-4o-mini'.")
 
 class MongoConfig(BaseModel):
     """Configuration settings for MongoDB connection and storage."""
