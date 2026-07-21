@@ -30,6 +30,36 @@ services:
       - scraper_network
     restart: always
 
+  server:
+    build:
+      context: ./src/server
+      dockerfile: Dockerfile
+    container_name: server
+    ports:
+      - "8000:8000"
+    environment:
+      - MONGO_URI=mongodb://mongodb:27017
+      - HOST=0.0.0.0
+      - PORT=8000
+    depends_on:
+      - mongodb
+    networks:
+      - scraper_network
+    restart: always
+
+  frontend:
+    build:
+      context: ./src/frontend
+      dockerfile: Dockerfile
+    container_name: frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - server
+    networks:
+      - scraper_network
+    restart: always
+
 volumes:
   mongo_data:
 

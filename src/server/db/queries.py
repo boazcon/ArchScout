@@ -1,4 +1,4 @@
-from src.server.models import ArchitectureRequirements
+from models.pydantic_models import ArchitectureRequirements
 
 def build_recommendation_pipeline(request: ArchitectureRequirements) -> list:
     """Builds a MongoDB aggregation pipeline to score and rank candidate architectures."""

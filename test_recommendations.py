@@ -2,7 +2,7 @@ import asyncio
 import pprint
 from unittest.mock import AsyncMock, MagicMock
 from httpx import AsyncClient, ASGITransport
-from src.server.app import app
+from src.server.api.route import app
 
 payload = {
     "use_case": "ecommerce",

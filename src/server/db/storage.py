@@ -1,8 +1,9 @@
 import logging
+from typing import Optional
+from datetime import datetime, timezone
 from motor.motor_asyncio import AsyncIOMotorClient
 
-from .models import MongoConfig, ArchitecturalStructure
-from datetime import datetime, timezone
+from models.pydantic_models import MongoConfig, ArchitecturalStructure
 
 logger = logging.getLogger(__name__)
 
@@ -15,33 +16,29 @@ class MongoStorage:
         self._db = self._client[self.config.database]
         self._collection = self._db[self.config.collection]
 
-    async def save_if_unique(self, structure: ArchitecturalStructure, source_url: str) -> bool:
+    async def save_if_unique(self, structure: ArchitecturalStructure, source_url: Optional[str] = None) -> bool:
         """
         Saves the architectural structure to MongoDB only if a document 
-        with the same title does not already exist.
+        with the same structural data signature does not already exist.
         
         Args:
             structure: The ArchitecturalStructure model to save.
-            source_url: The URL of the website where the architecture was scraped.
+            source_url: Optional URL of the website where the architecture was scraped.
             
         Returns:
             True if the document was successfully saved, False if it already exists (skipped).
         """
-        # Formulate a case-insensitive regex query to find matching titles
-        query = {
-            "title": {
-                "$regex": f"^{structure.title}$",
-                "$options": "i"
-            }
-        }
+        signature = structure.compute_data_signature()
+        query = {"data_signature": signature}
         
-        logger.info("Checking MongoDB for existing architecture with title: %s", structure.title)
+        logger.info("Checking MongoDB for existing architecture with data signature: %s (title: '%s')", signature, structure.title)
         
         try:
             existing = await self._collection.find_one(query)
             if existing:
                 logger.warning(
-                    "Architecture document with title '%s' already exists. Skipping database insert to prevent duplicates.", 
+                    "Architecture document with identical data signature '%s' (title: '%s') already exists. Skipping database insert to prevent duplicates.", 
+                    signature,
                     structure.title
                 )
                 return False
@@ -49,11 +46,12 @@ class MongoStorage:
             # Convert Pydantic v2 model to a standard dictionary
             doc = structure.model_dump()
             
-            # Enrich document with metadata
-            doc["source_url"] = source_url
-            doc["scraped_at"] = datetime.now(timezone.utc)
+            # Enrich document with metadata and data signature
+            doc["data_signature"] = signature
+            doc["source_url"] = source_url or doc.get("source_url") or "google_search_grounding"
+            doc["created_at"] = datetime.now(timezone.utc)
             
-            logger.info("Inserting unique architecture document '%s' into MongoDB...", structure.title)
+            logger.info("Inserting unique architecture document '%s' (signature: %s) into MongoDB...", structure.title, signature)
             await self._collection.insert_one(doc)
             logger.info("Successfully saved document to collection '%s'", self.config.collection)
             return True
