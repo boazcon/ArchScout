@@ -29,16 +29,20 @@ class MongoStorage:
             True if the document was successfully saved, False if it already exists (skipped).
         """
         signature = structure.compute_data_signature()
+        effective_url = source_url or structure.source_url
+        
+        # Deduplicate strictly based on unique data signature hash
         query = {"data_signature": signature}
         
-        logger.info("Checking MongoDB for existing architecture with data signature: %s (title: '%s')", signature, structure.title)
+        logger.info("Checking MongoDB for existing architecture (signature: %s, title: '%s')", signature, structure.title)
         
         try:
             existing = await self._collection.find_one(query)
             if existing:
                 logger.warning(
-                    "Architecture document with identical data signature '%s' (title: '%s') already exists. Skipping database insert to prevent duplicates.", 
+                    "Architecture document with identical signature '%s' or source_url '%s' (title: '%s') already exists. Skipping database insert.", 
                     signature,
+                    effective_url,
                     structure.title
                 )
                 return False

@@ -7,6 +7,8 @@ from pydantic import BaseModel, Field, TypeAdapter
 from google import genai
 from google.genai import types
 import json
+from tenacity import retry, stop_after_attempt, wait_random_exponential, before_sleep_log
+import random
 
 from models.pydantic_models import (
     ArchitecturalStructure,
@@ -15,9 +17,29 @@ from models.pydantic_models import (
     ArchitectureAdaptation
 )
 from db.storage import MongoStorage
+from prompts import (
+    DOMAIN_CATEGORIES,
+    TECH_STACK_COMBINATIONS,
+    ARCHITECTURAL_PATTERNS,
+    TARGET_SOURCE_TYPES,
+    build_adaptation_prompt,
+    build_discovery_prompt
+)
 
 logger = logging.getLogger("archscout_api.tasks")
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
+
+
+@retry(
+    wait=wait_random_exponential(min=1, max=10),
+    stop=stop_after_attempt(3),
+    before_sleep=before_sleep_log(logger, logging.WARNING),
+    reraise=True
+)
+async def _call_gemini_with_retry(client, model: str, contents: str, config: types.GenerateContentConfig):
+    """Executes a Gemini API call with random exponential backoff retries."""
+    genai_client = getattr(client, "aio", client)
+    return await genai_client.models.generate_content(model=model, contents=contents, config=config)
 
 
 async def adapt_architecture_with_llm(req: ArchitectureRequirements, architecture_doc: dict) -> dict:
@@ -44,39 +66,16 @@ Description: {description}
 AWS Services: {', '.join(aws_services) if isinstance(aws_services, list) else ''}
 Raw Topology JSON: {json.dumps(topology)}"""
 
-    prompt = f"""You are an expert cloud solutions architect.
-
-Client Requirements:
-- Use Case: {req.use_case}
-- Scale: {req.scale}
-- Traffic Pattern: {req.traffic_pattern}
-- Latency Sensitivity: {req.latency_sensitivity}
-- Processing Style: {req.processing_style}
-- Data Intensity: {req.data_intensity}
-- Availability Requirement: {req.availability_requirement}
-- Ops Preference: {req.ops_preference}
-- Budget Sensitivity: {req.budget_sensitivity}
-
-Base Architecture Selected from Database:
-{arch_summary}
-
-Task:
-1. Analyze the base architecture selected from the database and explain how to adapt it to fit the client's specific requirements.
-2. Assign a confidence score (0.0 to 1.0) and list step-by-step adaptations needed.
-3. Construct a fully customized `adapted_architecture` JSON object containing the complete updated title, parameters matching the client requirements, updated list of AWS services, description, AND the complete updated topology (`nodes` and `edges`) reflecting all recommended modifications.
-"""
+    prompt = build_adaptation_prompt(req, arch_summary)
 
     try:
-        client = genai.Client(api_key=gemini_key)
-        response = await client.aio.models.generate_content(
-            model="gemini-3.5-flash",
-            contents=prompt,
-            config=types.GenerateContentConfig(
+        async with genai.Client(api_key=gemini_key).aio as client:
+            config = types.GenerateContentConfig(
                 response_mime_type="application/json",
                 response_schema=ArchitectureAdaptation
             )
-        )
-        return json.loads(response.text)
+            response = await _call_gemini_with_retry(client, "gemini-3.5-flash", prompt, config)
+            return json.loads(response.text)
     except Exception as e:
         logger.exception("Failed to adapt architecture via Gemini: %s", e)
         return {
@@ -85,7 +84,6 @@ Task:
             "tailored_adaptations": [],
             "adapted_architecture": None
         }
-
 
 
 # --- Background Architecture Discovery Task ---
@@ -99,28 +97,38 @@ async def run_background_crawl():
         logger.error("Gemini API key is missing. Cannot perform background search.")
         return
 
-    prompt = (
-        "Search the web using Google Search for 10 distinct, well-documented cloud architecture patterns on AWS covering diverse domains "
-        "(e.g., event-driven data pipelines, e-commerce microservices, real-time analytics, serverless APIs, media streaming/transcoding, IoT ingestion, ML inference, data lakehouse, high-availability web applications, and batch processing).\n"
-        "For each architecture identified from authoritative sources, extract its complete architectural specification into the requested JSON list schema. "
-        "Ensure you accurately identify all AWS services, processing styles, scale/workload parameters, topological node connections, AND the exact source_url (the real authoritative web link or documentation URL where the architecture was found) for each of the 10 architectures."
+    mongo_config = MongoConfig(uri=MONGO_URI)
+    storage = MongoStorage(mongo_config)
+
+    # Randomize search parameters across domain categories, tech stacks, patterns, and sources
+    selected_domains = random.sample(DOMAIN_CATEGORIES, k=min(3, len(DOMAIN_CATEGORIES)))
+    selected_tech_stack = random.choice(TECH_STACK_COMBINATIONS)
+    selected_pattern = random.choice(ARCHITECTURAL_PATTERNS)
+    selected_source_type = random.choice(TARGET_SOURCE_TYPES)
+
+    logger.info(
+        "Dynamic search configuration selected:\n Domains: %s\n Pattern: %s\n Tech Stack: %s\n Source: %s",
+        [d.split(' (')[0] for d in selected_domains],
+        selected_pattern,
+        selected_tech_stack,
+        selected_source_type
+    )
+
+    prompt = build_discovery_prompt(
+        selected_domains=selected_domains,
+        selected_tech_stack=selected_tech_stack,
+        selected_pattern=selected_pattern,
+        selected_source_type=selected_source_type
     )
 
     try:
-        client = genai.Client(api_key=gemini_key)
-        response = await client.aio.models.generate_content(
-            model="gemini-3.5-flash",
-            contents=prompt,
-            config=types.GenerateContentConfig(
+        async with genai.Client(api_key=gemini_key).aio as client:
+            config = types.GenerateContentConfig(
                 tools=[types.Tool(google_search=types.GoogleSearch())],
                 response_mime_type="application/json",
                 response_schema=list[ArchitecturalStructure],
             )
-        )
-
-        if not response.text:
-            logger.error("Gemini Google Search grounding returned empty text response.")
-            return
+            response = await _call_gemini_with_retry(client, "gemini-3.5-flash", prompt, config)
 
         architectures = TypeAdapter(list[ArchitecturalStructure]).validate_json(response.text)
 
@@ -139,9 +147,6 @@ async def run_background_crawl():
         except Exception as url_err:
             logger.warning("Could not extract grounding URL from metadata: %s", url_err)
 
-        mongo_config = MongoConfig(uri=MONGO_URI)
-        storage = MongoStorage(mongo_config)
-
         saved_count = 0
         for structure in architectures:
             item_url = structure.source_url or fallback_source_url
@@ -153,4 +158,5 @@ async def run_background_crawl():
 
     except Exception as e:
         logger.exception("Background architecture discovery task failed: %s", e)
+
 

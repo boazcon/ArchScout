@@ -1,7 +1,20 @@
 import hashlib
 from enum import Enum
-from typing import List, Optional
+from typing import List, Optional, Literal
 from pydantic import BaseModel, Field
+
+UseCaseType = Literal[
+    "web_application",
+    "public_api",
+    "ecommerce",
+    "real_time_analytics",
+    "batch_processing",
+    "event_processing",
+    "media_delivery",
+    "internal_tool",
+    "iot_ingestion",
+    "ml_inference"
+]
 
 
 class TopologyNode(BaseModel):
@@ -29,7 +42,9 @@ class Topology(BaseModel):
 class ArchitecturalStructure(BaseModel):
     """Normalized structured architecture schema containing design details and topology."""
     title: str = Field(description="A descriptive title of the architecture.")
-    use_case: str = Field(description="Primary use case, e.g., 'web_application', 'data_pipeline', 'microservices', 'iot'.")
+    use_case: UseCaseType = Field(
+        description="Primary use case. MUST be strictly one of: 'web_application', 'public_api', 'ecommerce', 'real_time_analytics', 'batch_processing', 'event_processing', 'media_delivery', 'internal_tool', 'iot_ingestion', 'ml_inference'."
+    )
     scale: str = Field(description="Estimated workload scale: 'small', 'medium', 'large', 'enterprise'.")
     traffic_pattern: str = Field(description="Workload traffic pattern: 'steady', 'bursty', 'predictable', 'spiky'.")
     latency_sensitivity: str = Field(description="Sensitivity to latency: 'high', 'medium', 'low'.")
@@ -48,6 +63,7 @@ class ArchitecturalStructure(BaseModel):
         Generates a deterministic unique SHA256 signature based on key structural workload data.
         """
         raw_components = [
+            str(self.title).strip().lower(),
             str(self.use_case).strip().lower(),
             str(self.scale).strip().lower(),
             str(self.traffic_pattern).strip().lower(),
